@@ -7,6 +7,10 @@ package com.mewcode.config;
 
 import java.util.List;
 
+/**
+ * 业务配置：由 {@link ConfigLoader} 从 {@code .mewcode/config.yaml} 等文件加载合并，
+ * 不是 {@code application.yml} 的 {@code @ConfigurationProperties}。
+ */
 public class AppConfig {
 
     private List<ProviderConfig> providers;

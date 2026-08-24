@@ -33,6 +33,8 @@ import com.mewcode.tool.ToolRegistry;
 import com.mewcode.tool.impl.AskUserTool;
 import com.mewcode.tool.impl.ToolSearchTool;
 import com.mewcode.worktree.WorktreeManager;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,9 +48,21 @@ import java.util.concurrent.*;
  *   - text（默认）：只输出最终文本
  *   - stream-json：每个事件输出一行 JSON
  */
+@Lazy
+@Component
 public class PrintMode {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final AppConfig config;
+    private final TeamManager teamManager;
+    private final HookEngine hookEngine;
+
+    public PrintMode(AppConfig config, TeamManager teamManager, HookEngine hookEngine) {
+        this.config = config;
+        this.teamManager = teamManager;
+        this.hookEngine = hookEngine;
+    }
 
     /**
      * 输出格式枚举
@@ -61,7 +75,7 @@ public class PrintMode {
     /**
      * 运行 print 模式的入口
      */
-    public static void run(AppConfig config, String prompt, OutputFormat format) {
+    public void run(String prompt, OutputFormat format) {
         long startTime = System.currentTimeMillis();
 
         String workDir = System.getProperty("user.dir");
@@ -117,7 +131,6 @@ public class PrintMode {
         registry.register(new TaskTools.TaskUpdateTool(taskList));
 
         // ── 团队工具 ────────────────────────────────────────────────────
-        TeamManager teamManager = new TeamManager();
         agentTool.setTeamManager(teamManager);
         registry.register(new com.mewcode.teams.TeamTools.TeamCreateTool(teamManager));
         registry.register(new com.mewcode.teams.TeamTools.TeamDeleteTool(teamManager));
@@ -179,7 +192,6 @@ public class PrintMode {
         }
 
         // ── Hook 引擎 ──────────────────────────────────────────────────
-        HookEngine hookEngine = new HookEngine();
         if (!hookConfigs.isEmpty()) {
             List<HookEngine.Hook> hooks = hookConfigs.stream().map(hc -> {
                 HookEngine.EventName event = parseEventName(hc.getEvent());

@@ -8,6 +8,7 @@ package com.mewcode.tui;
 import com.mewcode.agent.Agent;
 import com.mewcode.agent.AgentEvent;
 import com.mewcode.command.CommandRegistry;
+import com.mewcode.config.AppConfig;
 import com.mewcode.config.HookConfig;
 import com.mewcode.config.McpServerConfig;
 import com.mewcode.config.ProviderConfig;
@@ -32,6 +33,7 @@ import com.mewcode.subagent.SubAgentProgress;
 import com.mewcode.subagent.SubAgentTaskManager;
 import com.mewcode.task.TaskList;
 import com.mewcode.task.TaskTools;
+import com.mewcode.teams.TeamManager;
 import com.mewcode.tool.ToolRegistry;
 import com.mewcode.tool.impl.AskUserTool;
 import com.mewcode.tool.impl.ToolSearchTool;
@@ -47,6 +49,8 @@ import com.mewcode.tui.tea.Program;
 import com.mewcode.tui.tea.QuitMessage;
 import com.mewcode.tui.tea.UpdateResult;
 import com.mewcode.tui.tea.WindowSizeMessage;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -65,7 +69,10 @@ import java.util.concurrent.TimeUnit;
  * P1 MVP: provider selection + streaming chat.
  * Uses a simple inputBuffer with manual key handling (Textarea component deferred to P3).
  */
+@Lazy
+@Component
 public class MewCodeModel implements Model {
+
 
     private static final String VERSION = "MewCode v0.1.0";
 
@@ -148,7 +155,7 @@ public class MewCodeModel implements Model {
     private int slashCursor;
 
     // ── Command history ─────────────────────────────────────────────────
-    private final HistoryStore historyStore = new HistoryStore();
+    private final HistoryStore historyStore;
     private int historyIndex = -1;
     private String historyDraft = "";
 
@@ -182,7 +189,7 @@ public class MewCodeModel implements Model {
     private AgentTool agentToolRef;
 
     // ── Team infrastructure ────────────────────────────────────────────
-    private final com.mewcode.teams.TeamManager teamManager = new com.mewcode.teams.TeamManager();
+    private final TeamManager teamManager;
     private final ConcurrentLinkedQueue<SubAgentProgress> subAgentProgressQueue = new ConcurrentLinkedQueue<>();
 
     // ── Sandbox ─────────────────────────────────────────────────────────
@@ -223,14 +230,17 @@ public class MewCodeModel implements Model {
     public record AgentEventMessage() implements Message {}
     public record MailboxPollMessage() implements Message {}
 
-    public MewCodeModel(List<ProviderConfig> providers, List<McpServerConfig> mcpServers,
-                        List<HookConfig> hookConfigs, boolean enableCoordinatorMode,
-                        boolean forkDisabled) {
-        this.providers = providers != null ? providers : List.of();
-        this.mcpServers = mcpServers != null ? mcpServers : List.of();
-        this.hookConfigs = hookConfigs != null ? hookConfigs : List.of();
-        this.enableCoordinatorMode = enableCoordinatorMode;
-        this.forkDisabled = forkDisabled;
+    public MewCodeModel(AppConfig config, TeamManager teamManager, HistoryStore historyStore,
+                        CommandRegistry cmdRegistry, HookEngine hookEngine) {
+        this.providers = config.getProviders() != null ? config.getProviders() : List.of();
+        this.mcpServers = config.getMcpServers() != null ? config.getMcpServers() : List.of();
+        this.hookConfigs = config.getHooks() != null ? config.getHooks() : List.of();
+        this.enableCoordinatorMode = config.isEnableCoordinatorMode();
+        this.forkDisabled = !config.isForkEnabled();
+        this.teamManager = teamManager;
+        this.historyStore = historyStore;
+        this.cmdRegistry = cmdRegistry;
+        this.hookEngine = hookEngine;
         if (this.providers.size() == 1) {
             this.selectedProvider = this.providers.get(0);
             this.state = AppState.CHAT;
@@ -243,13 +253,11 @@ public class MewCodeModel implements Model {
         this.inputBuffer = new StringBuilder();
         this.inputCursor = 0;
         this.conversation = new ConversationManager();
-        this.cmdRegistry = new CommandRegistry();
         this.historyStore.load();
         this.width = 80;
         this.height = 24;
 
         // 初始化 hook 引擎，将 YAML 配置转换为内部 Hook 对象
-        this.hookEngine = new HookEngine();
         if (!this.hookConfigs.isEmpty()) {
             List<HookEngine.Hook> hooks = this.hookConfigs.stream().map(hc -> {
                 HookEngine.EventName event = parseEventName(hc.getEvent());

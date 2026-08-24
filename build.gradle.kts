@@ -15,7 +15,8 @@ repositories {
 }
 
 dependencies {
-    implementation("org.springframework.boot:spring-boot-starter")
+    implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-websocket")
 
     // 终端 I/O（TUI 框架的底层驱动）
     implementation("org.jline:jline:3.28.0")
@@ -31,26 +32,14 @@ dependencies {
     implementation("com.anthropic:anthropic-java:2.34.0")
     implementation("com.openai:openai-java:4.37.0")
 
-    // Web server (Remote mode)
-    implementation("io.javalin:javalin:6.6.0")
-
     // Config & JSON
     implementation("org.yaml:snakeyaml:2.2")
-    implementation("com.fasterxml.jackson.core:jackson-databind")
+
+    annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
 
     // Test
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.junit.jupiter:junit-jupiter")
-}
-
-// Javalin 6 需要 Jetty 11；Spring Boot BOM 会把 Jetty 升到 12，导致 NoSuchMethodError
-configurations.configureEach {
-    resolutionStrategy.eachDependency {
-        if (requested.group == "org.eclipse.jetty" || requested.group == "org.eclipse.jetty.websocket") {
-            useVersion("11.0.25")
-            because("Javalin 6 requires Jetty 11")
-        }
-    }
 }
 
 tasks.withType<JavaCompile> {
@@ -67,7 +56,7 @@ tasks.bootJar {
     archiveVersion.set("")
 }
 
-// 兼容旧命令：原先 shadow 插件已换成 Spring Boot，shadowJar 等价于 bootJar
+// 兼容旧命令：shadowJar 等价于 bootJar
 tasks.register("shadowJar") {
     dependsOn(tasks.bootJar)
     group = "build"

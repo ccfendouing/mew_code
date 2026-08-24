@@ -1,77 +1,52 @@
 package com.mewcode.mode;
 
-import com.mewcode.config.AppConfig;
 import com.mewcode.print.PrintMode;
-import com.mewcode.remote.RemoteServer;
 import com.mewcode.tui.MewCodeModel;
 import com.mewcode.tui.tea.Program;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 import sun.misc.Signal;
 
-import java.util.List;
-
 /**
- * 单一 Spring Boot 应用内按 CLI 参数分发三种模式：print / remote / tui。
+ * 按 CLI 分发 print / remote / tui。
+ * remote 由 Spring Web 接管，此处直接返回，进程由内嵌 Tomcat 保活。
  */
 @Component
 public class ModeDispatcher implements ApplicationRunner {
 
-    private final AppConfig config;
     private final CliArgs cli;
+    private final ObjectProvider<PrintMode> printMode;
+    private final ObjectProvider<MewCodeModel> tuiModel;
 
-    public ModeDispatcher(AppConfig config, CliArgs cli) {
-        this.config = config;
+    public ModeDispatcher(
+            CliArgs cli,
+            ObjectProvider<PrintMode> printMode,
+            ObjectProvider<MewCodeModel> tuiModel) {
         this.cli = cli;
+        this.printMode = printMode;
+        this.tuiModel = tuiModel;
     }
 
     @Override
     public void run(ApplicationArguments args) {
         if (cli.printMode()) {
-            runPrint();
+            PrintMode.OutputFormat fmt = "stream-json".equals(cli.outputFormat())
+                    ? PrintMode.OutputFormat.STREAM_JSON
+                    : PrintMode.OutputFormat.TEXT;
+            printMode.getObject().run(cli.printPrompt(), fmt);
             return;
         }
         if (cli.remoteMode()) {
-            runRemote();
+            // Tomcat 提供 static/index.html 与 /ws，RemoteServer 已在启动时初始化
             return;
         }
         runTui();
     }
 
-    private void runPrint() {
-        PrintMode.OutputFormat fmt = "stream-json".equals(cli.outputFormat())
-                ? PrintMode.OutputFormat.STREAM_JSON
-                : PrintMode.OutputFormat.TEXT;
-        PrintMode.run(config, cli.printPrompt(), fmt);
-    }
-
-    private void runRemote() {
-        var server = new RemoteServer(
-                config.getProviders(),
-                config.getMcpServers() != null ? config.getMcpServers() : List.of(),
-                config.getHooks() != null ? config.getHooks() : List.of(),
-                cli.remoteAddr(),
-                config.isEnableCoordinatorMode(),
-                !config.isForkEnabled()
-        );
-        try {
-            server.run();
-        } catch (Exception e) {
-            System.err.println("Remote server error: " + e.getMessage());
-            System.exit(1);
-        }
-    }
-
     private void runTui() {
-        var model = new MewCodeModel(
-                config.getProviders(),
-                config.getMcpServers() != null ? config.getMcpServers() : List.of(),
-                config.getHooks() != null ? config.getHooks() : List.of(),
-                config.isEnableCoordinatorMode(),
-                !config.isForkEnabled()
-        );
-
+        var model = tuiModel.getObject();
         var program = new Program(model);
         model.setProgram(program);
 

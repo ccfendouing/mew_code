@@ -2,13 +2,15 @@ package com.mewcode.mode;
 
 /**
  * CLI 参数：区分 print / remote / tui 三种模式（teammate 不经此解析）。
+ * <p>
+ * {@code --remote} 未带地址时 {@link #remoteAddr()} 为 {@code null}，
+ * 由运行时使用 {@code application.yml} 中 {@code mewcode.remote.default-addr}。
  */
 public final class CliArgs {
 
-    public static final String DEFAULT_REMOTE_ADDR = ":18888";
-
     private final String configPath;
     private final boolean remoteMode;
+    /** 仅当 {@code --remote=addr} 时有值；裸 {@code --remote} 为 null */
     private final String remoteAddr;
     private final String printPrompt;
     private final String outputFormat;
@@ -29,7 +31,7 @@ public final class CliArgs {
     public static CliArgs parse(String[] args) {
         String configPath = null;
         boolean remoteMode = false;
-        String remoteAddr = DEFAULT_REMOTE_ADDR;
+        String remoteAddr = null;
         String printPrompt = null;
         String outputFormat = "text";
 
@@ -71,6 +73,7 @@ public final class CliArgs {
         return remoteMode;
     }
 
+    /** 显式 {@code --remote=addr}；裸 {@code --remote} 返回 null。 */
     public String remoteAddr() {
         return remoteAddr;
     }

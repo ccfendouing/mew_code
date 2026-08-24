@@ -6,6 +6,7 @@
 package com.mewcode.command;
 
 import com.mewcode.command.Command.CommandType;
+import org.springframework.stereotype.Component;
 
 import java.util.*;
 import java.util.function.Function;
@@ -15,6 +16,7 @@ import java.util.stream.Collectors;
  * Central registry for all slash commands.
  * 负责注册内建命令、按名字和别名查找。
  */
+@Component
 public class CommandRegistry {
 
     private final List<Command> commands = new ArrayList<>();

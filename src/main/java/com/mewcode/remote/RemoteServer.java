@@ -13,8 +13,10 @@ import com.mewcode.command.Command;
 import com.mewcode.command.CommandContext;
 import com.mewcode.command.CommandRegistry;
 import com.mewcode.compact.ContextCompactor;
+import com.mewcode.config.AppConfig;
 import com.mewcode.config.HookConfig;
 import com.mewcode.config.McpServerConfig;
+import com.mewcode.config.MewCodeProperties;
 import com.mewcode.config.ProviderConfig;
 import com.mewcode.conversation.ConversationManager;
 import com.mewcode.filehistory.FileHistory;
@@ -22,6 +24,7 @@ import com.mewcode.hook.HookEngine;
 import com.mewcode.llm.LlmClient;
 import com.mewcode.mcp.McpManager;
 import com.mewcode.memory.MemoryManager;
+import com.mewcode.mode.CliArgs;
 import com.mewcode.permission.PermissionChecker;
 import com.mewcode.permission.PermissionMode;
 import com.mewcode.permission.PermissionResponse;
@@ -40,9 +43,13 @@ import com.mewcode.tool.impl.ToolSearchTool;
 import com.mewcode.tui.dialog.AskUserDialog;
 import com.mewcode.worktree.WorktreeManager;
 
-import io.javalin.Javalin;
-import io.javalin.websocket.WsContext;
+import jakarta.annotation.PostConstruct;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.stereotype.Service;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -51,9 +58,11 @@ import java.util.concurrent.*;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Remote Control 服务器，桥接 Agent 事件和 WebSocket 客户端。
- * Remote Control 服务：桥接 Agent 事件到 WebSocket，广播状态、传递用户消息。
+ * Remote 业务：初始化 Agent，处理 WebSocket 消息并广播事件。
+ * 仅 {@code --remote} 时注册。HTTP 页面由 {@code static/index.html} 提供。
  */
+@Service
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class RemoteServer {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -63,11 +72,12 @@ public class RemoteServer {
     private final List<McpServerConfig> mcpConfigs;
     private final List<HookConfig> hookConfigs;
     private final String addr;
+    private final boolean enableCoordinatorMode;
+    private final boolean forkDisabled;
 
     // ── WebSocket 连接池 ──────────────────────────────────────────────
     private final ReentrantLock connLock = new ReentrantLock();
-    private final Set<WsContext> connections = ConcurrentHashMap.newKeySet();
-
+    private final Set<WebSocketSession> connections = ConcurrentHashMap.newKeySet();
     // ── Agent 核心组件 ────────────────────────────────────────────────
     private Agent agent;
     private ConversationManager conversation;
@@ -90,79 +100,64 @@ public class RemoteServer {
     private final Map<String, CompletableFuture<Map<String, String>>> pendingAsks = new ConcurrentHashMap<>();
 
     // ── 命令和功能模块 ────────────────────────────────────────────────
-    private CommandRegistry cmdRegistry;
+    private final CommandRegistry cmdRegistry;
     private SkillCatalog skillCatalog;
     private MemoryManager memoryManager;
     private McpManager mcpManager;
     private TaskList taskList;
     private SubAgentTaskManager subAgentTaskManager;
-    private TeamManager teamManager;
+    private final TeamManager teamManager;
     private AskUserTool askUserTool;
-    private HookEngine hookEngine;
+    private final HookEngine hookEngine;
 
     private String instructionsContent = "";
     private String memoryContent = "";
     private volatile String mcpInstructions = "";
-    private final boolean enableCoordinatorMode;
-    private final boolean forkDisabled;
 
-    public RemoteServer(List<ProviderConfig> providers, List<McpServerConfig> mcpConfigs,
-                        List<HookConfig> hookConfigs, String addr, boolean enableCoordinatorMode,
-                        boolean forkDisabled) {
-        this.providers = providers;
-        this.mcpConfigs = mcpConfigs;
-        this.hookConfigs = hookConfigs;
-        this.addr = addr;
-        this.enableCoordinatorMode = enableCoordinatorMode;
-        this.forkDisabled = forkDisabled;
+    public RemoteServer(AppConfig config, CliArgs cli, MewCodeProperties properties,
+                        TeamManager teamManager, CommandRegistry cmdRegistry, HookEngine hookEngine) {
+        this.providers = config.getProviders();
+        this.mcpConfigs = config.getMcpServers() != null ? config.getMcpServers() : List.of();
+        this.hookConfigs = config.getHooks() != null ? config.getHooks() : List.of();
+        this.addr = cli.remoteAddr() != null
+                ? cli.remoteAddr()
+                : properties.getRemote().getDefaultAddr();
+        this.enableCoordinatorMode = config.isEnableCoordinatorMode();
+        this.forkDisabled = !config.isForkEnabled();
+        this.teamManager = teamManager;
+        this.cmdRegistry = cmdRegistry;
+        this.hookEngine = hookEngine;
     }
 
-    /**
-     * 启动 HTTP + WebSocket 服务器。
-     * 初始化 Agent 后监听指定地址，阻塞直到服务器关闭。
-     */
-    public void run() throws Exception {
-        // 初始化 Agent（复刻 TUI 的 initializeProvider 流程）
+    @PostConstruct
+    void start() {
         initAgent();
-        // 连接 MCP 服务器
         initMcpServers();
-
-        // 解析监听地址（格式 ":18888" 或 "0.0.0.0:18888"）
-        int port = parsePort(addr);
-
-        Javalin app = Javalin.create()
-                .get("/", ctx -> {
-                    ctx.contentType("text/html; charset=utf-8");
-                    ctx.result(WebContent.INDEX_HTML);
-                })
-                .ws("/ws", ws -> {
-                    ws.onConnect(ctx -> {
-                        connections.add(ctx);
-                        // 新连接推送 session 信息
-                        broadcast(Map.of(
-                                "type", "connected",
-                                "data", Map.of(
-                                        "session", sessionId,
-                                        "cwd", System.getProperty("user.dir")
-                                )
-                        ));
-                        // 推送命令列表
-                        broadcast(Map.of(
-                                "type", "commands",
-                                "data", buildCommandList()
-                        ));
-                    });
-                    ws.onClose(ctx -> connections.remove(ctx));
-                    ws.onMessage(ctx -> handleWsMessage(ctx, ctx.message()));
-                })
-                .start("0.0.0.0", port);
-
-        System.out.printf("%n  Remote UI: http://localhost:%d%n%n", port);
-
-        // 阻塞主线程，让服务器持续运行
-        Thread.currentThread().join();
+        System.out.printf("%n  Remote UI: http://localhost:%d%n%n", parsePort(addr));
     }
 
+    void onConnect(WebSocketSession session) {
+        connections.add(session);
+        broadcast(Map.of(
+                "type", "connected",
+                "data", Map.of(
+                        "session", sessionId,
+                        "cwd", System.getProperty("user.dir")
+                )
+        ));
+        broadcast(Map.of(
+                "type", "commands",
+                "data", buildCommandList()
+        ));
+    }
+
+    void onClose(WebSocketSession session) {
+        connections.remove(session);
+    }
+
+    void onMessage(String payload) {
+        handleWsMessage(payload);
+    }
     // ────────────────────────────────────────────────────────────────────
     // Agent 初始化（镜像 MewCodeModel.initializeProvider）
     // ────────────────────────────────────────────────────────────────────
@@ -219,7 +214,6 @@ public class RemoteServer {
         registry.register(new TaskTools.TaskUpdateTool(taskList));
 
         // 团队工具
-        teamManager = new TeamManager();
         agentToolRef.setTeamManager(teamManager);
         registry.register(new com.mewcode.teams.TeamTools.TeamCreateTool(teamManager));
         registry.register(new com.mewcode.teams.TeamTools.TeamDeleteTool(teamManager));
@@ -284,7 +278,6 @@ public class RemoteServer {
         }
 
         // Hook 引擎
-        hookEngine = new HookEngine();
         if (hookConfigs != null && !hookConfigs.isEmpty()) {
             List<HookEngine.Hook> hooks = hookConfigs.stream().map(hc -> {
                 HookEngine.EventName event = parseEventName(hc.getEvent());
@@ -306,9 +299,6 @@ public class RemoteServer {
         if (Files.isDirectory(skillDir)) {
             skillCatalog.loadFromDirectory(skillDir);
         }
-
-        // 命令注册
-        cmdRegistry = new CommandRegistry();
     }
 
     // ────────────────────────────────────────────────────────────────────
@@ -356,7 +346,7 @@ public class RemoteServer {
     // ────────────────────────────────────────────────────────────────────
 
     @SuppressWarnings("unchecked")
-    private void handleWsMessage(WsContext ctx, String raw) {
+    private void handleWsMessage(String raw) {
         try {
             var msg = MAPPER.readValue(raw, Map.class);
             String type = (String) msg.get("type");
@@ -889,10 +879,14 @@ public class RemoteServer {
         if (connections.isEmpty()) return;
         try {
             String json = MAPPER.writeValueAsString(msg);
-            for (var ctx : connections) {
+            TextMessage text = new TextMessage(json);
+            for (var session : connections) {
+                if (!session.isOpen()) continue;
                 try {
-                    ctx.send(json);
-                } catch (Exception e) {
+                    synchronized (session) {
+                        session.sendMessage(text);
+                    }
+                } catch (IOException e) {
                     System.err.println("[ws] send error: " + e.getMessage());
                 }
             }
@@ -906,7 +900,7 @@ public class RemoteServer {
     // ────────────────────────────────────────────────────────────────────
 
     /** 从地址字符串解析端口号（支持 ":18888" 和 "0.0.0.0:18888" 格式） */
-    private static int parsePort(String addr) {
+    public static int parsePort(String addr) {
         if (addr == null || addr.isEmpty()) return 18888;
         int colonIdx = addr.lastIndexOf(':');
         if (colonIdx >= 0) {
@@ -922,7 +916,6 @@ public class RemoteServer {
             return 18888;
         }
     }
-
     // ── Hook 事件名 / 动作类型解析（复刻 MewCodeModel） ──────────────
     private static HookEngine.EventName parseEventName(String s) {
         if (s == null) return HookEngine.EventName.SESSION_START;

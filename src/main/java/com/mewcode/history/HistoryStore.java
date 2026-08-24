@@ -6,6 +6,8 @@
 package com.mewcode.history;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+
 import java.io.*;
 import java.nio.file.*;
 import java.time.Instant;
@@ -19,6 +21,7 @@ import java.util.*;
  * suppressed, and the store acts as a circular buffer capped at
  * {@value #MAX_ENTRIES} entries.
  */
+@Component
 public class HistoryStore {
 
     private static final int MAX_ENTRIES = 200;

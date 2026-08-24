@@ -5,6 +5,8 @@
 
 package com.mewcode.hook;
 
+import org.springframework.stereotype.Component;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -29,6 +31,7 @@ import java.util.regex.PatternSyntaxException;
  *   - once（单次触发）、async（异步执行）、onError 错误策略
  *   - 配置校验、命令超时、环境变量注入、模板变量替换
  */
+@Component
 public class HookEngine {
 
     /** 命令执行的默认超时（10 分钟） */

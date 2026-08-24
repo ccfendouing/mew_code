@@ -11,6 +11,7 @@ import com.mewcode.config.ProviderConfig;
 import com.mewcode.conversation.ConversationManager;
 import com.mewcode.llm.LlmClient;
 import com.mewcode.tool.ToolRegistry;
+import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ import java.util.concurrent.BlockingQueue;
 /**
  * Manages multi-agent teams with mailbox-based communication.
  */
+@Component
 public class TeamManager {
 
     public enum TeamMode { IN_PROCESS, TMUX, ITERM }

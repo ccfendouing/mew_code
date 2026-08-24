@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: mewcode
+  main:
+    banner-mode: off
+
+logging:
+  level:
+    root: warn
+    org.springframework: warn
+    com.mewcode: warn
+
+mewcode:
+  remote:
+    default-addr: ":18888"
